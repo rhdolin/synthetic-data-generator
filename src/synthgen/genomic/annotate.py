@@ -5,6 +5,7 @@
 - NCBI: the MANE summary file (which RefSeq transcript is MANE Select; HGNC IDs) and
   Variation Services (SPDI normalization).
 - RxNav: RxNorm codes and whether a drug has marketed products.
+- Genomics Operations server: its find-the-gene utility (the genes a structural variant overlaps).
 
 Every response is cached under data/cache, so reruns are fast and repeatable.
 """
@@ -24,6 +25,7 @@ ENSEMBL37 = "https://grch37.rest.ensembl.org"
 MANE_URL = "https://ftp.ncbi.nlm.nih.gov/refseq/MANE/MANE_human/release_1.5/MANE.GRCh38.v1.5.summary.txt.gz"
 SPDI_API = "https://api.ncbi.nlm.nih.gov/variation/v0/spdi"
 RXNAV = "https://rxnav.nlm.nih.gov/REST"
+GENOMICS_OPS = "https://fhir-gen-ops.herokuapp.com"
 
 # GRCh37 RefSeq chromosome accessions
 GRCH37_ACCESSION = {
@@ -112,8 +114,21 @@ def consequence_so() -> dict:
     return _cached("ensembl", "consequence_types", fetch)
 
 
+def consequence_rank() -> dict:
+    """VEP consequence term -> VEP's severity rank (1 = most severe)."""
+    def fetch():
+        r = _request("GET", f"{ENSEMBL37}/info/variation/consequence_types", params={"rank": 1},
+                     headers={"Accept": "application/json"})
+        return {c["SO_term"]: int(c["consequence_ranking"]) for c in r.json()}
+    return _cached("ensembl", "consequence_types_rank", fetch)
+
+
 def vep(variants: list[str]) -> dict:
-    """Ensembl-format input ("chr start end REF/ALT + id") -> {id: VEP result}. RefSeq transcripts, HGVS."""
+    """VEP input lines -> {id: VEP result}. RefSeq transcripts, HGVS.
+
+    Each line is Ensembl format ("chr start end REF/ALT + id") or VCF ("chr pos id REF ALT . . INFO", e.g. a
+    symbolic <DEL>/<DUP>/<INS> with SVTYPE and END). Every line needs its own id: VEP echoes it back as the key.
+    """
     out = {}
     for i in range(0, len(variants), 200):
         batch = variants[i:i + 200]
@@ -146,8 +161,31 @@ def ref_bases(regions: list[str]) -> dict:
     return out
 
 
+PRIMARY_CHROMS = set(GRCH37_ACCESSION) | {"MT"}
+
+
+def _primary_coords(symbol: str) -> list | None:
+    """The symbol's location on a primary chromosome, among all its Ensembl genes; None if it has none."""
+    def fetch():
+        r = _request("GET", f"{ENSEMBL37}/xrefs/symbol/homo_sapiens/{symbol}", params={"object_type": "gene"},
+                     headers={"Accept": "application/json"})
+        for x in r.json() if r.ok else []:
+            v = _request("GET", f"{ENSEMBL37}/lookup/id/{x['id']}", headers={"Accept": "application/json"})
+            v = v.json() if v.ok else {}
+            # the xref can also point at another gene (e.g. SEBOX -> VTN): keep only the symbol's own gene
+            if v.get("display_name") == symbol and v.get("seq_region_name") in PRIMARY_CHROMS:
+                return [v["seq_region_name"], v["start"], v["end"]]
+        return None
+    return _cached("genes37primary", symbol, fetch)
+
+
 def gene_coords(symbols: list[str]) -> dict:
-    """symbol -> (chrom, start, end), GRCh37, 1-based inclusive. Unknown symbols are omitted."""
+    """symbol -> (chrom, start, end), GRCh37, 1-based inclusive. Unknown symbols are omitted.
+
+    Ensembl's symbol lookup can return a patch or unplaced contig (e.g. SRSF10 on GL000191.1) when the gene
+    is also on a primary chromosome: then the primary location is used. A gene found only off the primary
+    chromosomes (e.g. SRGAP2D, SEBOX) is omitted, as an unknown symbol.
+    """
     out = {}
     symbols = sorted(set(symbols))
     for i in range(0, len(symbols), 200):  # Ensembl's batch limit is 1000; stay well under it
@@ -168,6 +206,32 @@ def gene_coords(symbols: list[str]) -> dict:
             r.raise_for_status()
             return {k: [v["seq_region_name"], v["start"], v["end"]] for k, v in r.json().items() if v}
         out.update(_cached("genes37", batch, fetch))
+    for sym in [s for s, v in out.items() if v[0] not in PRIMARY_CHROMS]:
+        primary = _primary_coords(sym)
+        if primary:
+            out[sym] = primary
+        else:
+            del out[sym]
+    return out
+
+
+# --- Genomics Operations server -------------------------------------------------------
+def genes_in_region(chrom: str, start: int, end: int) -> list[dict]:
+    """Genes intersecting a GRCh37 region (1-based inclusive), from the server's /utilities/find-the-gene.
+
+    Returns [{'hgnc', 'symbol', 'chrom', 'start', 'end'}], GRCh37, 1-based inclusive. The utility takes and
+    returns zero-based ranges.
+    """
+    rng = f"{GRCH37_ACCESSION[chrom]}:{start - 1}-{end}"
+
+    def fetch():
+        r = _request("GET", f"{GENOMICS_OPS}/utilities/find-the-gene", params={"range": rng})
+        r.raise_for_status()
+        return r.json()
+    out = []
+    for g in _cached("findgene", rng, fetch):
+        s, e = map(int, g["build37Coordinates"].rsplit(":", 1)[1].split("-"))
+        out.append({"hgnc": g["geneId"], "symbol": g["geneSymbol"], "chrom": chrom, "start": s + 1, "end": e})
     return out
 
 

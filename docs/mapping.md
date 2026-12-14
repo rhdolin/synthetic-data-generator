@@ -338,16 +338,18 @@ Researchers want to point imaging AI at the metastasis and progression scans, so
 | `allelicFrequency` | `t_alt_count` / (`t_alt_count` + `t_ref_count`), 2 decimals | `0.38` |
 | `genomicSourceClass` | `somatic` | |
 | `SPDI` | GRCh37 RefSeq accession (e.g. `NC_000012.11`) + 0-based position; indels normalized (NCBI Variation Services SPDI canonicalization, or the server's `normalize-variant`) | `NC_000012.11:25398284:C:A` |
-| *(large indels)* | **Indels longer than 50 bp, or whose SPDI can't be normalized, are structural variants**: `SVTYPE` `DEL`/`INS`; `POS` = the anchor base (0-based), `END` = `POS` + deleted length; `REF` = the anchor base; `ALT` = `<DEL>`/`<INS>`; no `SPDI`; no MolecConseq record. Example: TCGA-50-8460, a 25,855 bp deletion chr9:125,486,803–125,512,657 (OR1L4 into OR1L6) | |
+| *(large indels)* | **Indels longer than 50 bp, or whose SPDI can't be normalized, are structural variants**: `SVTYPE` `DEL`/`INS`; `POS` = the anchor base (0-based), `END` = `POS` + deleted length; `REF` = the anchor base; `ALT` = `<DEL>`/`<INS>`; no `SPDI`; MolecConseq per gene within 5 kb (see MolecConseq). Example: TCGA-50-8460, a 25,855 bp deletion chr9:125,486,803–125,512,657 (OR1L4 into OR1L6) | |
 | `allelicState` | not set (somatic, no genotype) | |
 | `geneCode`, `geneDesc` | Only for variants within a gene (not `IGR`, `5'Flank`, `3'Flank`, for which the MAF still names a nearby gene). HGNC ID and the current approved symbol, from NCBI's MANE file, else HGNC REST; outdated MAF symbols (e.g. `GCN1L1` → `GCN1`) resolved through HGNC previous/alias symbols | `HGNC:6407`, `KRAS` |
 | `popAlleleFreq`, `PS`, `CIPOS`, `CIEND` | not available | |
 
 ## Variants: copy number (from `data_cna.txt` + `data_cna_hg19.seg`)
 
-**One record per segment, not per gene** (2026-11-13). A copy-number record is positional: it carries the segment's coordinates, and every ±2 gene on that segment points to the same record. For example, ERBB2 in TCGA-EI-6509 is one record (chr17 37,813,856–38,047,471, CN 27) shared by 10 genes. The report's variant Observations stay one per gene (ERBB2 amplification); each one's outer start-end and copy number come from its segment's record.
+**One record per segment, not per gene** (2026-11-13). A copy-number record is positional: it carries the segment's coordinates, and every ±2 gene on that segment points to the same record. For example, ERBB2 in TCGA-EI-6509 is one record (chr17 37,813,856–38,047,471, CN 8) shared by 10 genes. The report's variant Observations stay one per gene (ERBB2 amplification); each one's outer start-end and copy number come from its segment's record.
 
-**Gene → segment:** among the segments the gene (Ensembl GRCh37 coordinates) overlaps, prefer one whose direction matches the call, then the largest overlap. If none overlaps (small gaps between segments, or genes past a chromosome's last probe), use the nearest segment on that chromosome. **Fall back to the gene's own coordinates** when that segment's mean points the other way from the call (e.g. KIT +2 in TCGA-J2-8194 sits in a −0.06 segment) or the chromosome has no segments.
+**Gene coordinates:** Ensembl GRCh37, by symbol, on the primary chromosomes only. Ensembl's lookup sometimes returns a patch or unplaced contig: then the gene's primary-chromosome location is used (PNRC2, SRSF10), and a gene with none is left out (SRGAP2D, SEBOX: only on patches in GRCh37), as an unknown symbol is.
+
+**Gene → segment:** among the segments the gene overlaps, prefer one whose direction matches the call, then the largest overlap. If none overlaps (small gaps between segments, or genes past a chromosome's last probe), use the nearest segment on that chromosome. **Fall back to the gene's own coordinates** when that segment's mean points the other way from the call (e.g. KIT +2 in TCGA-J2-8194 sits in a −0.06 segment) or the chromosome has no segments.
 
 | Field | Source / transform | Example |
 |---|---|---|
@@ -355,24 +357,32 @@ Researchers want to point imaging AI at the metastasis and progression scans, so
 | `CHROM`, `POS`, `END` | the segment's coordinates (or the gene's, in the fallback cases above), POS 0-based | ERBB2 segment: chr17, 37813855, 38047471 |
 | `REF` | the reference base at `POS` (required by the schema) | |
 | `SVTYPE` | `CNV` | |
-| `CN` | estimated copy number from the segment: round(2 × 2^`seg.mean`), at least 3 for +2 and at most 1 for −2 | e.g. seg.mean 1.1 → 4; ERBB2 3.77 → 27 |
+| `CN` | from the discrete call (D25): **+2 → 8, −2 → 0**. Not from `seg.mean`: cohorts rarely carry absolute copy number and segment means aren't purity-adjusted, so amplifications came out under the oncogenicity predictor's threshold (CN ≥ 5) | ERBB2 → 8 |
 | `FILTER`, `genomicSourceClass`, test fields | `PASS`, `somatic`, from the Tests record | |
 | `geneCode`, `geneDesc` | **not set**: a segment can span many genes, and the fields hold one | |
 
-## MolecConseq (one or two per mutation; none for copy number, as in the existing data)
+## MolecConseq (one or two per mutation; one or two per gene for structural variants)
 
 | Field | Source (Ensembl VEP REST, GRCh37, `refseq=1`, `hgvs=1`) | KRAS G12C |
 |---|---|---|
+| `_id` | stable hex id from the variant's `_id` and the transcript, so a reload keeps the same ids (the server's Observation ids come from it) | |
 | `patientID`, `variantID` | | |
 | `transcriptRefSeq` | Record 1: the MANE Select transcript (from NCBI's MANE list). Record 2: the transcript with VEP's most severe consequence, if that's a different transcript (prefer `NM_` over `XM_`). No MANE transcript: VEP's canonical RefSeq transcript, plus the most severe if different | `NM_004985.5` |
 | `MANE` | true if MANE Select | true |
 | `source` | `VEP` | |
-| `cHGVS`, `pHGVS` | VEP `hgvsc`, `hgvsp`, both with their RefSeq accession (p. in 3-letter form) | `NM_004985.5:c.34G>T`, `NP_004976.2:p.Gly12Cys` |
+| `cHGVS`, `pHGVS` | VEP `hgvsc`, `hgvsp`, both with their RefSeq accession (p. in 3-letter form). Not set for structural variants | `NM_004985.5:c.34G>T`, `NP_004976.2:p.Gly12Cys` |
 | `featureConsequence` | VEP consequence terms → Sequence Ontology codes (`http://sequenceontology.org`) | `SO:0001583` missense_variant |
 | `impact` | VEP `impact` | `MODERATE` |
-| `functionalEffect` | When `impact` is HIGH: `SO:0002054` "loss_of_function_variant" (`http://sequenceontology.org`), as the existing pipeline sets from snpEff's LOF flag | (none: MODERATE) |
+| `functionalEffect` | `SO:0002054` "loss_of_function_variant" (`http://sequenceontology.org`) when the consequence terms include any of transcript_ablation, feature_ablation, exon_loss_variant, stop_gained, frameshift_variant, splice_acceptor_variant, splice_donor_variant, start_lost, stop_lost; or feature_truncation together with coding_sequence_variant (D25). Replaces the earlier "impact is HIGH" rule (no existing mutation flag changed) | (none: missense) |
 
 MANE always, plus the worst consequence when it falls on another transcript.
+
+**Structural variants** (copy-number records and large indels; D25). Annotated per gene:
+- **Genes:** a copy-number record: only the genes cBioPortal called ±2 on it (not every gene the segment overlaps). A large indel: the genes within 5 kb, from the genomics server's `/utilities/find-the-gene`.
+- **VEP:** the SV clipped to the gene ± 5 kb, sent as a symbolic VCF allele (`<DEL>`, `<DUP>`, `<INS>`, with `SVTYPE` and `END`). A copy-number record is `DEL` for CN 0, `DUP` for CN 8. A copy-number record on the gene's own coordinates (the fallback above) stands for the whole gene, so VEP gets the gene ± 5 kb: RefSeq transcripts can reach past Ensembl's gene ends, and would otherwise read as partly covered (e.g. NOTCH2 in TCGA-05-4389 came out `start_lost`).
+- **Records:** only that gene's RefSeq transcripts (matched by HGNC ID); MANE Select (else canonical), plus the most severe (VEP's consequence rank) if on another transcript. No `cHGVS`/`pHGVS`.
+- Examples: APC in TCGA-05-4389 (a deep deletion ending inside the gene): `NM_000038.6`, HIGH, feature_truncation + coding_sequence_variant, loss of function. ERBB2 in TCGA-EI-6509: `NM_004448.4`, transcript_amplification, no loss of function.
+- Skipped: a gene the record doesn't reach (a gene matched to its nearest segment).
 
 ## BED (studied region)
 
@@ -414,7 +424,7 @@ None generated: TCGA WES tests use the server's existing `Default.WES.GRCh37.bed
 | `48005-3` p.HGVS | `NP_004976.2:p.Gly12Cys` | — |
 | `molecular-consequence` | VEP most severe on MANE: `SO:0001583` missense_variant | — |
 | `48019-4` DNA change type | — | `SO:0001019` copy_number_variation (as the server) |
-| `82155-3` copy number | — | the estimated CN (Mongo `CN`) ✓ |
+| `82155-3` copy number | — | the CN from the call (Mongo `CN`: 8 or 0) ✓ |
 | `48002-0` genomic source class | `LA6684-0` Somatic | same |
 | `62374-4` reference assembly | `LA14029-5` GRCh37 ✓ | same |
 | `48013-7` genomic ref seq | `NC_000012.11` | chromosome accession |
@@ -538,7 +548,7 @@ Found by reading every file of the snapshot (2026-11-09). The ones that affect m
 14. **Hypoxia file has no meta file** and uses the older 5-row header; its patients equal the RNA-seq set.
 15. **Root `data_normals_*` files** are legacy copies of the adjacent-normal expression with tumor (`-01`) sample IDs and no meta file; use `normals/` if ever needed.
 16. **Genetic ancestry is transposed** (ancestries as rows, samples as columns) and keyed by sample, while `GENETIC_ANCESTRY_LABEL` is a patient attribute.
-17. **Duplicate gene symbols** in the CNA (38) and expression (8, plus 13 blank) matrices; key on Entrez ID.
+17. **Duplicate gene symbols** in the CNA (38) and expression (8, plus 13 blank) matrices; key on Entrez ID. The CNA matrix also lists some genes under both their current and an outdated symbol (TIAF1 = MYO18A), with different Ensembl footprints; MolecConseq annotates such a gene once per copy-number record, from the current symbol's row.
 18. **HM450 meta description** ("one probe per gene") doesn't match the file (all 396k probes).
 19. **MAF:** `t_depth` ≠ ref + alt in 31% of rows; `Transcript_ID` ≠ `Feature` in 20%; `Entrez_Gene_Id` = 0 in 10,492 rows; 1 duplicate row.
 20. **Segment file uses chromosome `23` for X**; the MAF uses `X`.

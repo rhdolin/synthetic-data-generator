@@ -202,7 +202,8 @@ class Genomics:
         test = {"patientID": b.mrn, "testID": f"{b.mrn}-T1", "specimenID": sample,
                 "testDate": b.D(b.test_day), "genomicBuild": "GRCh37"}
         muts, conseq, mdet = records.mutations(b.dir, test, self.notes)
-        cnvs, cdet = records.copy_numbers(b.dir, test, sample)
+        cnvs, cnv_conseq, cdet = records.copy_numbers(b.dir, test, sample)
+        conseq = conseq + cnv_conseq
         test.update({"studiedRegion": "Default.WES.GRCh37.bed", "uncallableRegion": "Default.WES.GRCh37.uncallable.bed",
                      "dnaChangeType": records.dna_change_types(muts + cnvs)})
         given, family = b.patient_name

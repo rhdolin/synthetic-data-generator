@@ -40,6 +40,7 @@ htmlcov/
 .vscode/*
 !.vscode/settings.json
 !.vscode/extensions.json
+!.vscode/venv.bashrc
 .idea/
 *.swp
 .DS_Store
