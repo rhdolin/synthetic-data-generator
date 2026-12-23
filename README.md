@@ -37,7 +37,7 @@ The bundle uses [mCODE 4.0.0](https://hl7.org/fhir/us/mcode/) profiles, with the
 | US Core | Encounter; Practitioner; AllergyIntolerance; lab results (blood count and chemistry); smoking status; prior cancers ("history of …" Conditions); pathology and imaging reports |
 | No profile (base FHIR R4) | Specimen, ImagingStudy, Endpoint, Organization, ServiceRequest (tumor board referral), pack-years Observation |
 
-mCODE 4.0.0 itself builds on Genomics Reporting 2.0.0. Why the versions are mixed: [docs/design.md](docs/design.md), Q18. How fusions map to RNA Variant: [docs/mapping.md](docs/mapping.md), "Fusions".
+The versions are mixed because mCODE 4.0.0 builds on Genomics Reporting 2.0.0, which has no GenomicStudy or RNA Variant profile.
 
 ## Usage
 
