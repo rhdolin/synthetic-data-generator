@@ -78,12 +78,12 @@ def case_row(patient_dir: Path, harvest_dir: Path, board: dt.date | None = None)
         course = f"{len(lines)} line(s) completed"
     else:
         course = "no systemic therapy"
-    variants = [r for r in rs if r["resourceType"] == "Observation" and r["meta"].get("profile", [""])[0].endswith("mcode-genomic-variant")]
+    variants = [r for r in rs if r["resourceType"] == "Observation" and r["meta"].get("profile", [""])[0].endswith(("mcode-genomic-variant", "rna-variant"))]
 
     def var_label(r):
         comp = {c["code"]["coding"][0]["code"]: c for c in r.get("component", [])}
         genes = [_display(c["valueCodeableConcept"]) for c in r["component"] if c["code"]["coding"][0]["code"] == "48018-6"]
-        if "molecular-consequence" in comp and "SO:0001565" in json.dumps(comp["molecular-consequence"]):
+        if "rna-coding-change-type" in comp:  # RNA Variant: fusions only
             return "-".join(genes) + " fusion"
         if "82155-3" in comp:
             cn = comp["82155-3"]["valueQuantity"]["value"]
@@ -96,7 +96,7 @@ def case_row(patient_dir: Path, harvest_dir: Path, board: dt.date | None = None)
             comp = {c["code"]["coding"][0]["code"]: c for c in r["component"]}
             drugs = " + ".join(_display(c["valueCodeableConcept"]) for c in r["component"] if c["code"]["coding"][0]["code"] == "51963-7")
             level = comp.get("93044-6", {}).get("valueCodeableConcept", {}).get("text", "?")[:1]
-            kind = "resist." if "Resistance" in comp.get("predicted-therapeutic-implication", {}).get("valueCodeableConcept", {}).get("text", "") else ""
+            kind = "resist." if "Resistance" in comp.get("therapeutic-implication", {}).get("valueCodeableConcept", {}).get("text", "") else ""
             imps.append(f"{drugs} ({level}{', ' + kind if kind else ''})")
     obs = lambda suffix: _first(rs, lambda r: r["id"].endswith(suffix))
     pd, tmb, msi = obs("-pdl1"), obs("-tmb"), obs("-msi")

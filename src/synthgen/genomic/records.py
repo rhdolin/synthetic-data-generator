@@ -209,6 +209,16 @@ def sv_consequences(items: list[dict], patient_id: str) -> list[dict]:
     return out
 
 
+# A segment supports a +/-2 call only if its mean shows a change in that direction beyond noise
+# (GISTIC's default amplification and deletion noise thresholds, -ta/-td 0.1).
+SEG_MEAN_NOISE = 0.1
+
+
+def _shows_call(seg: dict, call: int) -> bool:
+    mean = float(seg["seg.mean"])
+    return mean >= SEG_MEAN_NOISE if call > 0 else mean <= -SEG_MEAN_NOISE
+
+
 def _segment_for(segs: list[dict], chrom: str, gstart: int, gend: int, call: int) -> dict | None:
     on = [s for s in segs if (s["chrom"] if s["chrom"] != "23" else "X") == chrom]
     if not on:
@@ -218,7 +228,7 @@ def _segment_for(segs: list[dict], chrom: str, gstart: int, gend: int, call: int
         return min(gend, int(s["loc.end"])) - max(gstart, int(s["loc.start"])) + 1
     hits = [s for s in on if overlap(s) > 0]
     if hits:
-        return max(hits, key=lambda s: ((float(s["seg.mean"]) > 0) == (call > 0), overlap(s)))
+        return max(hits, key=lambda s: (_shows_call(s, call), overlap(s)))
     return min(on, key=lambda s: -overlap(s))  # nearest: smallest gap
 
 
@@ -228,10 +238,11 @@ def copy_numbers(extract: Path, test: dict, sample_id: str) -> tuple[list[dict],
     Records carry the segment's coordinates and CN (from the call: CN_FROM_CALL), with no gene fields:
     a copy-number record is positional. `details` stays one entry per gene and points at its segment's
     record. MolecConseq covers only the +/-2-called genes, not every gene the segment overlaps.
-    Gene -> segment: among overlapping segments, prefer the one whose direction matches the call,
-    then the largest overlap; with no overlap (gaps between segments, or past the last probe),
-    the nearest segment on the chromosome. The gene's own coordinates are used instead when that
-    segment's mean points the other way from the call, or the chromosome has no segments.
+    Gene -> segment: among overlapping segments, prefer one whose mean shows the call (at least
+    SEG_MEAN_NOISE in the call's direction), then the largest overlap; with no overlap (gaps between
+    segments, or past the last probe), the nearest segment on the chromosome. The gene's own
+    coordinates are used instead when that segment's mean doesn't show the call, or the chromosome
+    has no segments.
     """
     with open(extract / "data_cna.txt", newline="") as fh:
         rd = csv.reader(fh, delimiter="\t")
@@ -254,9 +265,9 @@ def copy_numbers(extract: Path, test: dict, sample_id: str) -> tuple[list[dict],
             continue
         chrom, gstart, gend = coords[gene]
         seg = _segment_for(segs, chrom, gstart, gend, call)
-        if seg and (float(seg["seg.mean"]) > 0) == (call > 0):
+        if seg and _shows_call(seg, call):
             key = (chrom, int(seg["loc.start"]), int(seg["loc.end"]))
-        else:  # the segment points the other way from the call, or there's none: use the gene's footprint
+        else:  # the segment shows no change in the call's direction, or there's none: use the gene's footprint
             key = (chrom, gstart, gend)
         groups.setdefault(key, []).append((gene, call))
 

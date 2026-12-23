@@ -1,4 +1,4 @@
-"""Copy number from the call, the LOF rule, and SV molecular consequences (sv-consequences-design.md).
+"""Copy number from the call, the LOF rule, and SV molecular consequences (docs/design.md D25).
 
 The patient tests read the harvested extracts under data/harvest (not in git) and call Ensembl VEP and the
 genomics server, cached under data/cache; they're skipped when the extracts aren't there.

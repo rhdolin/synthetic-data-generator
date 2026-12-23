@@ -22,6 +22,7 @@ import requests
 
 CACHE = Path("data/cache")
 ENSEMBL37 = "https://grch37.rest.ensembl.org"
+ENSEMBL38 = "https://rest.ensembl.org"
 MANE_URL = "https://ftp.ncbi.nlm.nih.gov/refseq/MANE/MANE_human/release_1.5/MANE.GRCh38.v1.5.summary.txt.gz"
 SPDI_API = "https://api.ncbi.nlm.nih.gov/variation/v0/spdi"
 RXNAV = "https://rxnav.nlm.nih.gov/REST"
@@ -65,7 +66,7 @@ _mane = None
 
 
 def mane() -> dict:
-    """symbol -> {hgnc, refseq_nuc, refseq_prot} for MANE Select; plus the set of MANE Select nuc accessions."""
+    """symbol -> {hgnc, refseq_nuc, refseq_prot, ensembl_nuc} for MANE Select; plus the set of MANE Select nuc accessions."""
     global _mane
     if _mane is None:
         path = CACHE / MANE_URL.rsplit("/", 1)[1]
@@ -78,10 +79,30 @@ def mane() -> dict:
             for line in fh:
                 row = dict(zip(header, line.rstrip("\n").split("\t")))
                 if row["MANE_status"] == "MANE Select":
-                    genes[row["symbol"]] = {"hgnc": row["HGNC_ID"], "refseq_nuc": row["RefSeq_nuc"], "refseq_prot": row["RefSeq_prot"]}
+                    genes[row["symbol"]] = {"hgnc": row["HGNC_ID"], "refseq_nuc": row["RefSeq_nuc"], "refseq_prot": row["RefSeq_prot"],
+                                            "ensembl_nuc": row["Ensembl_nuc"]}
                     select.add(row["RefSeq_nuc"])
         _mane = {"genes": genes, "select": select}
     return _mane
+
+
+def mane_transcript(symbol: str) -> dict | None:
+    """The gene's MANE Select transcript on GRCh38: RefSeq accession, strand, exons [start, end] and coding range.
+    (MANE's Ensembl and RefSeq transcripts are identical, so Ensembl's exons apply to the RefSeq accession.)"""
+    gene = mane()["genes"].get(symbol)
+    if not gene:
+        return None
+
+    def fetch():
+        resp = _request("GET", f"{ENSEMBL38}/lookup/id/{gene['ensembl_nuc'].split('.')[0]}?expand=1",
+                        headers={"Accept": "application/json"})
+        resp.raise_for_status()
+        t = resp.json()
+        if f"{t['id']}.{t['version']}" != gene["ensembl_nuc"]:
+            raise RuntimeError(f"{symbol}: Ensembl has {t['id']}.{t['version']}, MANE lists {gene['ensembl_nuc']}")
+        return {"refseq": gene["refseq_nuc"], "strand": t["strand"], "exons": [[e["start"], e["end"]] for e in t["Exon"]],
+                "cds": [t["Translation"]["start"], t["Translation"]["end"]]}
+    return _cached("mane38", gene["ensembl_nuc"], fetch)
 
 
 def hgnc_gene(symbol: str) -> dict | None:

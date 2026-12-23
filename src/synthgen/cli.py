@@ -69,12 +69,13 @@ def cmd_patients(args) -> int:
 
 
 # --- run -----------------------------------------------------------------------------------
-def validate(bundle: Path, validator: Path) -> tuple[int, int]:
-    """(errors, known errors) using the HL7 validator; known = cross-version implication code, tx HGVS limits."""
+def validate(bundle: Path, validator: Path, extra_igs: list[str] | None = None) -> tuple[int, int]:
+    """(errors, known errors) using the HL7 validator; known = tx.fhir.org HGVS limits (including RNA fusions)."""
     out = bundle.with_suffix(".validation.txt")
     out.unlink(missing_ok=True)
     proc = subprocess.run(["java", "-jar", str(validator), str(bundle), "-version", "4.0.1", "-ig", "hl7.fhir.us.mcode#4.0.0",
-                           "-ig", "hl7.fhir.uv.genomics-reporting#3.0.0", "-output-style", "compact", "-output", str(out)],
+                           "-ig", "hl7.fhir.uv.genomics-reporting#3.0.0",
+                           *(x for ig in extra_igs or [] for x in ("-ig", ig)), "-output-style", "compact", "-output", str(out)],
                           capture_output=True, text=True, check=False)
     if not out.exists():  # never report "0 errors" for a validation that didn't run
         raise RuntimeError(f"validator did not run: {(proc.stderr or proc.stdout)[-300:]}")
@@ -82,9 +83,9 @@ def validate(bundle: Path, validator: Path) -> tuple[int, int]:
     for line in out.read_text().splitlines():
         if ": Error - " in line:
             errors += 1
-            if any(k in line for k in ("predicted-therapeutic-implication", "varnomen", "hgvs-vs", "request timed out",
+            if any(k in line for k in ("varnomen", "hgvs-vs", "request timed out",
                                            "Error parsing HGVS response")):
-                known += 1  # cross-version implication code; tx.fhir.org HGVS limits, timeouts and outages
+                known += 1  # tx.fhir.org HGVS limits, timeouts and outages
     return errors, known
 
 
@@ -142,7 +143,7 @@ def run_patient(study_id: str, pid: str, args, log) -> dict:
                 "messy": "; ".join(n.removeprefix("messy: ") for n in notes if n.startswith("messy:")),
                 "rule_filled": sum(("rule" in n or "synthetic" in n) for n in notes)})
     if args.validator:
-        errors, known = validate(bundle, args.validator)
+        errors, known = validate(bundle, args.validator, args.ig)
         row["validation_errors"] = f"{errors - known} (+{known} known)"
         if errors - known:
             row["status"] = "built, validation errors"
@@ -252,6 +253,8 @@ def main(argv: list[str] | None = None) -> int:
                    help="tumor board date; all dates are shifted relative to it (default 2026-12-01)")
     r.add_argument("--validator", type=Path, metavar="JAR", help="HL7 FHIR validator jar (needs Java 17+) to validate each bundle, "
                    "e.g. data/cache/validator_cli.jar")
+    r.add_argument("--ig", nargs="+", metavar="PACKAGE", help="with --validator: more implementation guides to load, e.g. a local "
+                   "Genomics Reporting 4.0.0 build (package.tgz), which has the RNA Variant profile")
     r.add_argument("--load-fhir", nargs="?", const="env", metavar="URL",
                    help="load bundles to this FHIR server (no URL: FHIR_SERVER_URL from .env)")
     r.add_argument("--load-mongo", action="store_true", help="load Mongo records (MONGO_URI, MONGO_DB from .env); replaces each patient's records")

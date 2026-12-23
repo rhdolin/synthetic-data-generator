@@ -2,7 +2,7 @@
 
 Turns real [cBioPortal](https://www.cbioportal.org/) patients into synthetic demo patients. Each patient has two parts that describe the same person and the same tests:
 
-1. **Clinical data as FHIR**: an mCODE transaction bundle, including a structured genomics report per test, loaded to a clinical FHIR server.
+1. **Clinical data as FHIR**: an mCODE transaction bundle (a few resources use other profiles; see [FHIR profiles](#fhir-profiles)), including a structured genomics report per test, loaded to a clinical FHIR server.
 2. **Genomic data as MongoDB records** (Patients, Tests, Variants, MolecConseq) for the FHIR Genomics Operations server.
 
 The pipeline runs end to end with no person in the loop. Synthetic filler (names, addresses, date shifts) comes from a generator seeded by the MRN, so reruns are repeatable.
@@ -26,6 +26,19 @@ Run `synthgen studies` for each study's caveats. In general:
 - **Images are real, reports are synthetic.** Pathology and imaging reports link (`DiagnosticReport.imagingStudy`) to the patient's real TCGA images in the NCI Imaging Data Commons, matched **best effort**: slides to the pathology report; radiology scans taken within 90 days of the patient's first scan (the staging workup) to the staging report, and only clearly later scans to the metastasis/progression reports. **TCGA has almost no real metastasis or progression scans**: its radiology is nearly all pre-surgery baseline imaging, so most metastasis/progression reports have no linked image (in the LUAD cohort, only TCGA-38-6178's progression report does). Imaging AI on progression scans needs another image source. The report texts are generated from the clinical record (D22), and metastasis sites are rule-filled, so a linked scan may not show what its report says, and **dates don't align**: the IDC viewer shows the scan's real (de-identified) DICOM date, e.g. 2003-01-31, while the report and `ImagingStudy.started` carry the shifted synthetic date, e.g. 2026-11-19. Each ImagingStudy's note gives both. Programmatic access: each ImagingStudy carries the DICOM study/series UIDs and an IDC DICOMweb endpoint (a viewer proxy; for bulk downloads use IDC's own tools with the UIDs).
 - The genomics report's therapeutic implications come from a pinned CIViC release and a selection rule, so they can differ from what the Genomics Operations server shows.
 
+## FHIR profiles
+
+The bundle uses [mCODE 4.0.0](https://hl7.org/fhir/us/mcode/) profiles, with these exceptions:
+
+| Profile source | Resources |
+|---|---|
+| [Genomics Reporting](https://hl7.org/fhir/uv/genomics-reporting/) 4.0.0 (CI build, not yet published) | RNA Variant, for fusions |
+| Genomics Reporting 3.0.0 (STU3) | GenomicStudy, GenomicStudyAnalysis, Therapeutic Implication |
+| US Core | Encounter; Practitioner; AllergyIntolerance; lab results (blood count and chemistry); smoking status; prior cancers ("history of …" Conditions); pathology and imaging reports |
+| No profile (base FHIR R4) | Specimen, ImagingStudy, Endpoint, Organization, ServiceRequest (tumor board referral), pack-years Observation |
+
+mCODE 4.0.0 itself builds on Genomics Reporting 2.0.0. Why the versions are mixed: [docs/design.md](docs/design.md), Q18. How fusions map to RNA Variant: [docs/mapping.md](docs/mapping.md), "Fusions".
+
 ## Usage
 
 ```bash
@@ -44,6 +57,7 @@ synthgen catalog --study coadread_tcga_pan_can_atlas_2018   # rewrite the case c
 | `--patients ID …` or `--count N` | which patients: by ID, or N chosen by criteria (`--require`, `--prefer`; features listed in `synthgen patients --help`) |
 | `--tumor-board YYYY-MM-DD` | the tumor board date all dates are shifted to (default 2026-12-01) |
 | `--validator JAR` | validate each bundle with the HL7 FHIR validator (Java 17+; e.g. `data/cache/validator_cli.jar`) |
+| `--ig PACKAGE …` | with `--validator`: more implementation guides to load. Patients with fusions need a Genomics Reporting 4.0.0 build (`output/package.tgz` of the IG's `rna-variants` branch), since the RNA Variant profile isn't published yet |
 | `--load-fhir [URL]` | load bundles to a FHIR server (no URL: `FHIR_SERVER_URL` from `.env`) |
 | `--load-mongo` | load the Mongo records (`MONGO_URI`, `MONGO_DB` from `.env`; needs a user with write access); replaces each patient's records |
 
@@ -56,7 +70,7 @@ docs/design.md    decisions, open questions, plan
 docs/mapping.md   field-by-field mapping, and data quirks found in the source
 src/synthgen/     the generator: cli.py (commands), studies.py (supported studies), select.py,
                   catalog.py (case catalog), harvest/ (snapshot, extract, GDC), clinical/ (FHIR,
-                  reports, IDC image links), genomic/ (Mongo records, annotation, CIViC, PD-L1),
+                  reports, IDC image links), genomic/ (Mongo records, annotation, fusions, CIViC, PD-L1),
                   synthesize.py (seeded filler), load.py
 tests/            pytest suite
 data/             snapshots, per-patient extracts, outputs and caches (git-ignored)
