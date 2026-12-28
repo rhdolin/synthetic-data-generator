@@ -32,12 +32,11 @@ The bundle uses [mCODE 4.0.0](https://hl7.org/fhir/us/mcode/) profiles, with the
 
 | Profile source | Resources |
 |---|---|
-| [Genomics Reporting](https://hl7.org/fhir/uv/genomics-reporting/) 4.0.0 (CI build, not yet published) | RNA Variant, for fusions |
-| Genomics Reporting 3.0.0 (STU3) | GenomicStudy, GenomicStudyAnalysis, Therapeutic Implication |
+| [Genomics Reporting](https://hl7.org/fhir/uv/genomics-reporting/) 3.0.0 (STU3) | GenomicStudy, GenomicStudyAnalysis, Therapeutic Implication |
 | US Core | Encounter; Practitioner; AllergyIntolerance; lab results (blood count and chemistry); smoking status; prior cancers ("history of …" Conditions); pathology and imaging reports |
 | No profile (base FHIR R4) | Specimen, ImagingStudy, Endpoint, Organization, ServiceRequest (tumor board referral), pack-years Observation |
 
-The versions are mixed because mCODE 4.0.0 builds on Genomics Reporting 2.0.0, which has no GenomicStudy or RNA Variant profile.
+The versions are mixed because mCODE 4.0.0 builds on Genomics Reporting 2.0.0, which has no GenomicStudy profile.
 
 ## Usage
 
@@ -57,7 +56,6 @@ synthgen catalog --study coadread_tcga_pan_can_atlas_2018   # rewrite the case c
 | `--patients ID …` or `--count N` | which patients: by ID, or N chosen by criteria (`--require`, `--prefer`; features listed in `synthgen patients --help`) |
 | `--tumor-board YYYY-MM-DD` | the tumor board date all dates are shifted to (default 2026-12-01) |
 | `--validator JAR` | validate each bundle with the HL7 FHIR validator (Java 17+; e.g. `data/cache/validator_cli.jar`) |
-| `--ig PACKAGE …` | with `--validator`: more implementation guides to load. Patients with fusions need a Genomics Reporting 4.0.0 build (`output/package.tgz` of the IG's `rna-variants` branch), since the RNA Variant profile isn't published yet |
 | `--load-fhir [URL]` | load bundles to a FHIR server (no URL: `FHIR_SERVER_URL` from `.env`) |
 | `--load-mongo` | load the Mongo records (`MONGO_URI`, `MONGO_DB` from `.env`; needs a user with write access); replaces each patient's records |
 
@@ -70,7 +68,7 @@ docs/design.md    decisions, open questions, plan
 docs/mapping.md   field-by-field mapping, and data quirks found in the source
 src/synthgen/     the generator: cli.py (commands), studies.py (supported studies), select.py,
                   catalog.py (case catalog), harvest/ (snapshot, extract, GDC), clinical/ (FHIR,
-                  reports, IDC image links), genomic/ (Mongo records, annotation, fusions, CIViC, PD-L1),
+                  reports, IDC image links), genomic/ (Mongo records, annotation, CIViC, PD-L1),
                   synthesize.py (seeded filler), load.py
 tests/            pytest suite
 data/             snapshots, per-patient extracts, outputs and caches (git-ignored)

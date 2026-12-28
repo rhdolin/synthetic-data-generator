@@ -21,8 +21,7 @@ SUPPORTED = {
             "PD-L1 is derived from CD274 RNA, not measured.",
             "Treatments are 2005-2013 practice shifted to the present (Q15).",
             "Fusion coordinates in the source are GRCh38 though labelled GRCh37; fusions go to FHIR only (D20).",
-            "Bundles mix Genomics Reporting 2.0.0 (mCODE), 3.0.0 (GenomicStudy, therapeutic implications) and the "
-            "4.0.0 CI build (RNA Variant, for fusions) (Q18).",
+            "Bundles mix Genomics Reporting 2.0.0 (mCODE) and 3.0.0 (GenomicStudy, therapeutic implications) (Q18).",
         ],
     },
     "coadread_tcga_pan_can_atlas_2018": {

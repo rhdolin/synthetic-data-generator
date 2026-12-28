@@ -13,19 +13,19 @@ from pathlib import Path
 
 from synthgen import synthesize as syn
 from synthgen.clinical import fhir as F
-from synthgen.genomic import annotate as A, civic, fusions, pdl1, records
+from synthgen.genomic import annotate as A, civic, pdl1, records
 
 GR = "http://hl7.org/fhir/uv/genomics-reporting/StructureDefinition/"
 TBD = "http://hl7.org/fhir/uv/genomics-reporting/CodeSystem/tbd-codes-cs"
 HGNC = "http://www.genenames.org/geneId"
-SO = "http://www.sequenceontology.org"  # Genomics Reporting 3.0.0 (GenomicStudy) and 4.0.0 (RNA Variant)
+SO = "http://www.sequenceontology.org"  # Genomics Reporting 3.0.0 (GenomicStudy)
 SO_V2 = "http://sequenceontology.org"  # Genomics Reporting 2.0.0, used by mCODE 4.0.0 variants
 HGVS = "http://varnomen.hgvs.org"
 V2_0074 = "http://terminology.hl7.org/CodeSystem/v2-0074"
 LAB = "http://terminology.hl7.org/CodeSystem/observation-category"
 CHANGE_TYPE_SO = {"SNV": ("SO:0001483", "SNV"), "MNV": ("SO:0002007", "MNV"), "INS": ("SO:0000667", "insertion"),
-                  "DEL": ("SO:0000159", "deletion"), "CNV": ("SO:0001019", "copy_number_variation")}
-TRANSCRIPT_FUSION = ("SO:0001886", "transcript_fusion")
+                  "DEL": ("SO:0000159", "deletion"), "CNV": ("SO:0001019", "copy_number_variation"),
+                  "FUSION": ("SO:0001565", "gene_fusion")}
 
 
 FUSION_DRIVERS = {"ALK", "ROS1", "RET", "NTRK1", "NTRK2", "NTRK3", "NRG1", "FGFR1", "FGFR2", "FGFR3", "BRAF", "MET"}
@@ -258,38 +258,47 @@ class Genomics:
         b = self.b
         comps = []
         if v["kind"] == "fusion":
-            return self.fusion_observation(v)
-        rec = v["detail"]["variant"]
-        acc = rec["SPDI"].split(":")[0] if "SPDI" in rec else A.GRCH37_ACCESSION[rec["CHROM"][3:]]
-        comps.append(self.comp("48018-6", "Gene studied [ID]", valueCodeableConcept=self.gene_cc(v["gene"])))
-        if v["kind"] == "mutation":
-            t = v["detail"]["mane"]
-            if t and t.get("hgvsc"):
-                comps.append(self.comp("48004-6", "DNA change (c.HGVS)", valueCodeableConcept={"coding": [{"system": HGVS, "code": t["hgvsc"]}]}))
-            if t and t.get("hgvsp"):
-                comps.append(self.comp("48005-3", "Amino acid change (pHGVS)", valueCodeableConcept={"coding": [{"system": HGVS, "code": t["hgvsp"].replace("%3D", "=")}]}))
-            if t:
-                term = next((x for x in t.get("consequence_terms", [])), None)
-                if term:
-                    comps.append(self.comp("molecular-consequence", "Molecular Consequence",
-                                           valueCodeableConcept=F.cc(SO_V2, A.consequence_so().get(term, ""), term)))
+            g1, g2 = v["genes"]
+            comps += [self.comp("48018-6", "Gene studied [ID]", valueCodeableConcept=self.gene_cc(g1)),
+                      self.comp("48018-6", "Gene studied [ID]", valueCodeableConcept=self.gene_cc(g2)),
+                      self.comp("molecular-consequence", "Molecular Consequence",
+                                valueCodeableConcept=F.cc(SO_V2, "SO:0001565", "gene_fusion")),
+                      self.comp("48002-0", "Genomic source class [Type]", valueCodeableConcept=F.cc(F.LOINC, "LA6684-0", "Somatic"))]
+            note = [{"text": f"{v['row'].get('Event_Info', '')}" + (f"; {v['row']['Site2_Effect_On_Frame']}" if v["row"].get("Site2_Effect_On_Frame") else "")}]
+            suffix = f"fusion-{g1}-{g2}".lower()
         else:
-            comps.append(self.comp("48019-4", "DNA change type", valueCodeableConcept=F.cc(SO_V2, "SO:0001019", "copy_number_variation")))
-            comps.append(self.comp("82155-3", "Genomic structural variant copy number", valueQuantity={"value": rec["CN"], "system": F.UCUM, "code": "1"}))
-        comps += [self.comp("48002-0", "Genomic source class [Type]", valueCodeableConcept=F.cc(F.LOINC, "LA6684-0", "Somatic")),
-                  self.comp("62374-4", "Human reference sequence assembly version", valueCodeableConcept=F.cc(F.LOINC, "LA14029-5", "GRCh37")),
-                  self.comp("48013-7", "Genomic reference sequence [ID]", valueCodeableConcept={"coding": [{"system": "http://www.ncbi.nlm.nih.gov/nuccore", "code": acc}]}),
-                  self.comp("92822-6", "Genomic coordinate system [Type]", valueCodeableConcept=F.cc(F.LOINC, "LA30100-4", "0-based interval counting"))]
-        if v["kind"] == "mutation":
-            comps += [self.comp("81252-9", "Discrete genetic variant", valueCodeableConcept={"coding": [{"system": "https://api.ncbi.nlm.nih.gov/variation/v0/", "code": rec["SPDI"], "display": rec["SPDI"]}]}),
-                      self.comp("69547-8", "Genomic ref allele [ID]", valueString=rec["REF"]),
-                      self.comp("69551-0", "Genomic alt allele [ID]", valueString=rec["ALT"]),
-                      self.comp("81254-5", "Genomic allele start-end", valueRange={"low": {"value": rec["POS"]}}),
-                      self.comp("81258-6", "Sample VAF", valueQuantity={"value": rec["allelicFrequency"], "system": F.UCUM, "code": "1"})]
-        else:
-            comps.append(self.comp("81301-4", "Variant outer start-end", valueRange={"low": {"value": rec["POS"]}, "high": {"value": rec["END"]}}))
-        label = v.get("protein_short") or v["kind"]
-        suffix = f"variant-{v['gene']}-{label}".lower()
+            rec = v["detail"]["variant"]
+            acc = rec["SPDI"].split(":")[0] if "SPDI" in rec else A.GRCH37_ACCESSION[rec["CHROM"][3:]]
+            comps.append(self.comp("48018-6", "Gene studied [ID]", valueCodeableConcept=self.gene_cc(v["gene"])))
+            if v["kind"] == "mutation":
+                t = v["detail"]["mane"]
+                if t and t.get("hgvsc"):
+                    comps.append(self.comp("48004-6", "DNA change (c.HGVS)", valueCodeableConcept={"coding": [{"system": HGVS, "code": t["hgvsc"]}]}))
+                if t and t.get("hgvsp"):
+                    comps.append(self.comp("48005-3", "Amino acid change (pHGVS)", valueCodeableConcept={"coding": [{"system": HGVS, "code": t["hgvsp"].replace("%3D", "=")}]}))
+                if t:
+                    term = next((x for x in t.get("consequence_terms", [])), None)
+                    if term:
+                        comps.append(self.comp("molecular-consequence", "Molecular Consequence",
+                                               valueCodeableConcept=F.cc(SO_V2, A.consequence_so().get(term, ""), term)))
+            else:
+                comps.append(self.comp("48019-4", "DNA change type", valueCodeableConcept=F.cc(SO_V2, "SO:0001019", "copy_number_variation")))
+                comps.append(self.comp("82155-3", "Genomic structural variant copy number", valueQuantity={"value": rec["CN"], "system": F.UCUM, "code": "1"}))
+            comps += [self.comp("48002-0", "Genomic source class [Type]", valueCodeableConcept=F.cc(F.LOINC, "LA6684-0", "Somatic")),
+                      self.comp("62374-4", "Human reference sequence assembly version", valueCodeableConcept=F.cc(F.LOINC, "LA14029-5", "GRCh37")),
+                      self.comp("48013-7", "Genomic reference sequence [ID]", valueCodeableConcept={"coding": [{"system": "http://www.ncbi.nlm.nih.gov/nuccore", "code": acc}]}),
+                      self.comp("92822-6", "Genomic coordinate system [Type]", valueCodeableConcept=F.cc(F.LOINC, "LA30100-4", "0-based interval counting"))]
+            if v["kind"] == "mutation":
+                comps += [self.comp("81252-9", "Discrete genetic variant", valueCodeableConcept={"coding": [{"system": "https://api.ncbi.nlm.nih.gov/variation/v0/", "code": rec["SPDI"], "display": rec["SPDI"]}]}),
+                          self.comp("69547-8", "Genomic ref allele [ID]", valueString=rec["REF"]),
+                          self.comp("69551-0", "Genomic alt allele [ID]", valueString=rec["ALT"]),
+                          self.comp("81254-5", "Genomic allele start-end", valueRange={"low": {"value": rec["POS"]}}),
+                          self.comp("81258-6", "Sample VAF", valueQuantity={"value": rec["allelicFrequency"], "system": F.UCUM, "code": "1"})]
+            else:
+                comps.append(self.comp("81301-4", "Variant outer start-end", valueRange={"low": {"value": rec["POS"]}, "high": {"value": rec["END"]}}))
+            note = None
+            label = v.get("protein_short") or v["kind"]
+            suffix = f"variant-{v['gene']}-{label}".lower()
         suffix = re.sub(r"[^a-z0-9-]+", "-", suffix).strip("-")[:50]
         r = F.resource("Observation", b.rid(suffix), "mcode-genomic-variant", status="final",
                        category=[F.cc(LAB, "laboratory", "Laboratory"), F.cc(V2_0074, "GE", "Genetics")],
@@ -297,45 +306,9 @@ class Genomics:
                        effectiveDateTime=b.D(b.test_day), performer=[self.pathologist],
                        valueCodeableConcept=F.cc(F.LOINC, "LA9633-4", "Present"),
                        method=F.cc(F.LOINC, "LA26398-0", "Sequencing"), specimen=F.ref(b.tumor_specimen), component=comps)
+        if note:
+            r["note"] = note
         v["observation"] = b.add(r)
-        return v["observation"]
-
-    def fusion_observation(self, v: dict) -> dict:
-        """An RNA Variant (Genomics Reporting 4.0.0 CI build): TCGA's fusions are RNA-seq calls. Exon boundaries and
-        r.HGVS when the junction positions allow (genomic/fusions.py), else gene level."""
-        b, row = self.b, v["row"]
-        g5, g3 = v["genes"]
-        where, why_not = fusions.junction(row)
-
-        def ordered(position: int, code: dict, **value) -> dict:  # 0 = the 5' partner
-            return {"extension": [{"url": GR + "ordinal-position", "valueUnsignedInt": position}], "code": code, **value}
-        gene_code = F.cc(F.LOINC, "48018-6", "Gene studied [ID]")
-        comps = [ordered(i, gene_code, valueCodeableConcept=self.gene_cc(g)) for i, g in enumerate((g5, g3))]
-        if where:
-            comps.append(self.comp("rna-hgvs", "RNA Change (r.HGVS)",
-                                   valueCodeableConcept=F.cc(HGVS, where["hgvs"], where["hgvs"])))
-        comps += [self.comp("rna-coding-change-type", "RNA Change Type", valueCodeableConcept=F.cc(SO, *TRANSCRIPT_FUSION)),
-                  self.comp("81252-9", "Discrete genetic variant", valueCodeableConcept={"text": f"{g5}::{g3}"})]
-        ncit = fusions.ncit_code(g5, g3)
-        if ncit:
-            comps.append(self.comp("81252-9", "Discrete genetic variant", valueCodeableConcept=F.cc(NCIT, *ncit)))
-        comps.append(self.comp("48002-0", "Genomic source class [Type]", valueCodeableConcept=F.cc(F.LOINC, "LA6684-0", "Somatic")))
-        in_frame = {"in-frame": True, "frameshift": False}.get((row.get("Site2_Effect_On_Frame") or "").lower())
-        if in_frame is not None:  # only when the source gives it
-            comps.append({"code": F.cc(NCIT, "C189446", "Predicted In-Frame Indicator"), "valueBoolean": in_frame})
-        if where:
-            comps += [ordered(i, F.cc(NCIT, "C185255", "Exon of Interest Number"), valueInteger=n)
-                      for i, n in enumerate(where["exons"])]
-        self.notes.append(f"fusion {g5}::{g3}: " + (f"exons e{where['exons'][0]}::e{where['exons'][1]} derived from the junction positions"
-                                                    if where else f"gene level ({why_not})"))
-        suffix = re.sub(r"[^a-z0-9-]+", "-", f"fusion-{g5}-{g3}".lower()).strip("-")[:50]
-        v["observation"] = b.add(F.resource(
-            "Observation", b.rid(suffix), GR + "rna-variant", status="final",
-            category=[F.cc(LAB, "laboratory", "Laboratory"), F.cc(V2_0074, "GE", "Genetics")],
-            code=F.cc(TBD, "rna-variant-assessment", "RNA Variant Assessment"), subject=b.subject,
-            effectiveDateTime=b.D(b.test_day), performer=[self.pathologist],
-            valueCodeableConcept=F.cc(F.LOINC, "LA9633-4", "Present"),
-            method=F.cc(NCIT, "C124261", "Whole Transcriptome Sequencing"), specimen=F.ref(b.tumor_specimen), component=comps))
         return v["observation"]
 
     def implication(self, c: dict) -> dict:
@@ -401,8 +374,11 @@ class Genomics:
         exts = [{"url": GR + "genomic-study-analysis-method-type",
                  "valueCodeableConcept": F.cc("http://hl7.org/fhir/uv/genomics-reporting/CodeSystem/genomic-study-method-type-cs",
                                               "sequence-analysis-of-the-entire-coding-region", "Sequence analysis of the entire coding region")}]
+        # fusions are reported as DNA variants (mCODE), so the analysis lists gene_fusion when the patient has one
+        # (FHIR only: Mongo holds no fusions, D20)
+        types = test["dnaChangeType"] + (["FUSION"] if any(v["kind"] == "fusion" for v in self.reported) else [])
         exts += [{"url": GR + "genomic-study-analysis-change-type", "valueCodeableConcept": F.cc(SO, *CHANGE_TYPE_SO[t])}
-                 for t in test["dnaChangeType"]]
+                 for t in types]
         exts += [{"url": GR + "genomic-study-analysis-genome-build", "valueCodeableConcept": F.cc(F.LOINC, "LA14029-5", "GRCh37")},
                  {"url": GR + "genomic-study-analysis-genomic-source-class", "valueCodeableConcept": F.cc(F.LOINC, "LA6684-0", "Somatic")}]
         exts += [{"url": GR + "genomic-study-analysis-specimen", "valueReference": s} for s in specimens]
@@ -413,50 +389,30 @@ class Genomics:
                                     extension=exts, status="completed", category=F.cc(LAB, "laboratory", "Laboratory"),
                                     subject=b.subject,
                                     performedDateTime=b.D(b.test_day), performer=[{"actor": F.ref(self.lab)}]))
-        analyses, title = [analysis], "Whole exome sequencing"
-        if any(v["kind"] == "fusion" for v in self.reported):  # fusions are RNA findings (FHIR only: none in Mongo, D20)
-            analyses.append(self.rna_analysis())
-            title = "Whole exome sequencing and tumor RNA sequencing"
         return b.add(F.resource("Procedure", b.rid("genomic-study"), GR + "genomic-study",
-                                extension=[{"url": GR + "genomic-study-analysis-ext", "valueReference": F.ref(a)} for a in analyses],
+                                extension=[{"url": GR + "genomic-study-analysis-ext", "valueReference": F.ref(analysis)}],
                                 identifier=[{"system": "http://elimu.io/fhir/test-id", "value": test["testID"]}],
                                 status="completed", category=F.cc(LAB, "laboratory", "Laboratory"),
-                                code={"text": title}, subject=b.subject,
+                                code={"text": "Whole exome sequencing"}, subject=b.subject,
                                 performedDateTime=b.D(b.test_day), performer=[{"actor": F.ref(self.lab)}],
                                 reasonReference=[b.primary_ref]))
 
-    def rna_analysis(self) -> dict:
-        b = self.b
-        method = F.cc("http://hl7.org/fhir/uv/genomics-reporting/CodeSystem/genomic-study-method-type-cs", "rna-analysis", "RNA analysis")
-        exts = [{"url": GR + "genomic-study-analysis-method-type", "valueCodeableConcept": method},
-                {"url": GR + "genomic-study-analysis-change-type", "valueCodeableConcept": F.cc(SO, *TRANSCRIPT_FUSION)},
-                {"url": GR + "genomic-study-analysis-genomic-source-class", "valueCodeableConcept": F.cc(F.LOINC, "LA6684-0", "Somatic")},
-                {"url": GR + "genomic-study-analysis-specimen", "valueReference": F.ref(b.tumor_specimen)},
-                {"url": GR + "genomic-study-analysis-regions", "extension": [
-                    {"url": "description", "valueString": "Whole-transcriptome sequencing; fusions are reported when either "
-                                                          "partner is one of the 228 reportable genes."}]}]
-        return b.add(F.resource("Procedure", b.rid("genomic-study-analysis-rna"), GR + "genomic-study-analysis",
-                                extension=exts, status="completed", category=F.cc(LAB, "laboratory", "Laboratory"),
-                                subject=b.subject, performedDateTime=b.D(b.test_day), performer=[{"actor": F.ref(self.lab)}]))
-
     def genomics_report(self, test, region, obs, imp_obs, markers, study, reported, implications):
         b = self.b
-        parts, rna = [], []
+        parts = []
         for v in reported:
             if v["kind"] == "mutation":
                 t = v["detail"]["mane"]
                 p = (t.get("hgvsp") or "").split(":", 1)[-1] if t else ""
                 parts.append(f"{v['gene']} {p or v.get('protein_short') or ''}".strip())
             elif v["kind"] == "fusion":
-                rna.append(f"{v['gene']} fusion")
+                parts.append(f"{v['gene']} fusion")
             else:
                 parts.append(f"{v['gene']} {v['kind']}")
         msi = next((m for m in markers if m["id"] == b.rid("msi")), None)
         tmb = next((m for m in markers if m["id"] == b.rid("tmb")), None)
         pd = next((m for m in markers if m["id"] == b.rid("pdl1")), None)
         text = "Tumor whole-exome sequencing (reported genes: 228-gene panel): " + (", ".join(parts) or "no reportable variants") + "."
-        if rna:
-            text += f" Tumor RNA sequencing: {', '.join(rna)}."
         if msi:
             text += {"stable": " Microsatellite stable;", "high": " Microsatellite instability-high (MSI-H);",
                      "indeterminate": " Microsatellite status indeterminate;"}[b.msi_call]

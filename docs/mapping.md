@@ -14,11 +14,11 @@ The MTB app's own cases (HCC1143, L2345, MRN1234, TCGA-DD-A1EH) follow `genomics
 | Patient id `mtb-<mrn>` | `mtb-<mrn>-patient` | Cosmetic; the app finds patients by the MRN identifier |
 | Genomic data loaded from VCFs (`vcfPrepper` → `run_vcf2json` → `to_mongo`); Tests point to a BED for the test | Mongo records written directly, molecular consequences from VEP; Tests point to the server's default WES BEDs | D15, D21 |
 | A build script and scenario file per case | None: one generator, with build notes and a run report | D11 |
-| Genetic report: region studied, variants, implications | Also copy number, fusions (RNA Variant), **GenomicStudy and GenomicStudyAnalysis**, TMB, MSI, PD-L1 (lung), CEA and MMR IHC (colorectal) | D12, D20, "Colorectal". The four hand-built cases have no GenomicStudy |
+| Genetic report: region studied, variants, implications | Also copy number, fusions (mCODE fusion form), **GenomicStudy and GenomicStudyAnalysis**, TMB, MSI, PD-L1 (lung), CEA and MMR IHC (colorectal) | D12, D20, "Colorectal". The four hand-built cases have no GenomicStudy |
 | Implication phenotype: Disease Ontology | Also NCIt `C9292` for tumor-agnostic "Solid Tumor" evidence | "Therapeutic implications" |
-| Validation: frameshift p.HGVS the only known exception | Also the r.HGVS of fusions (tx.fhir.org can't parse it) and tx.fhir.org HGVS outages | "Fusions" |
+| Validation: frameshift p.HGVS the only known exception | Also tx.fhir.org HGVS outages | Q18 |
 | Therapeutic implications: Genomics Reporting 2.0.0 (`predicted-therapeutic-implication` component) | 3.0.0 (`therapeutic-implication` component) | Q18 |
-| `dnaChangeType` lists exactly the types on the server | The FHIR GenomicStudy also has an RNA analysis listing `transcript_fusion`; the server holds no fusions | D20 |
+| `dnaChangeType` lists exactly the types on the server | The FHIR GenomicStudyAnalysis also lists `gene_fusion`; the server holds no fusions | D20 |
 
 # Clinical: TCGA PanCancer Atlas → FHIR (mCODE 4.0.0)
 
@@ -404,7 +404,7 @@ None generated: TCGA WES tests use the server's existing `Default.WES.GRCh37.bed
 | `performer` | the synthetic pathologist |
 | `result` | the region-studied Observation, every reported variant, every therapeutic implication, TMB, MSI and (lung) PD-L1 |
 | extension `genomic-study` | → the GenomicStudy |
-| `conclusion` | Template: "Tumor whole-exome sequencing (reported genes: 228-gene panel): {variant list, gene + p. or 'amplification'}. {Tumor RNA sequencing: fusions, if any}. {MSI status}; TMB {n} mutations/Mb. {for each implication: gene change: {implication} to {drug} in {disease} (level {X})}." TCGA-J2-8194: "…KRAS p.Gly12Cys, STK11 p.Lys146*, KEAP1 p.Glu540Argfs*32, XRCC1 p.Val326Leu, CSF1R p.Ala354Asp, MED12 p.Arg1462Cys; PDGFRA and KIT amplification. Microsatellite stable; TMB 4.8 mutations/Mb. KRAS p.Gly12Cys: sensitivity to sotorasib…" |
+| `conclusion` | Template: "Tumor whole-exome sequencing (reported genes: 228-gene panel): {variant list, gene + p. or 'amplification' or 'fusion'}. {MSI status}; TMB {n} mutations/Mb. {for each implication: gene change: {implication} to {drug} in {disease} (level {X})}." TCGA-J2-8194: "…KRAS p.Gly12Cys, STK11 p.Lys146*, KEAP1 p.Glu540Argfs*32, XRCC1 p.Val326Leu, CSF1R p.Ala354Asp, MED12 p.Arg1462Cys; PDGFRA and KIT amplification. Microsatellite stable; TMB 4.8 mutations/Mb. KRAS p.Gly12Cys: sensitivity to sotorasib…" |
 
 ## Region studied (`mcode-genomic-region-studied`)
 
@@ -441,8 +441,8 @@ Plus: `code` `69548-6`, value `LA9633-4` Present, `method` `LA26398-0` Sequencin
 
 | Resource | Content |
 |---|---|
-| **GenomicStudy** (Procedure, `genomic-study`) | `status` completed; `code` whole-exome sequencing (text "Whole exome sequencing"; with a reported fusion, "Whole exome sequencing and tumor RNA sequencing"); `identifier` = testID; `performedDateTime` = test date; `reasonReference` → primary cancer; `genomic-study-analysis` extension → the analysis (and the RNA analysis, see "Fusions"); performer a synthetic lab (Organization) |
-| **GenomicStudyAnalysis** (Procedure, `genomic-study-analysis`) | `genome-build` `LA14029-5` GRCh37; `change-type` the test's `dnaChangeType` as SO codes (fusions are in a separate RNA analysis, see "Fusions"); `genomic-source-class` somatic; `specimen` → tumor **and** blood normal; `regions.studied` = the 228 HGNC genes (Q14); `regions.description` "Whole-exome sequencing; reported genes listed"; `method-type` sequencing |
+| **GenomicStudy** (Procedure, `genomic-study`) | `status` completed; `code` whole-exome sequencing (text "Whole exome sequencing"); `identifier` = testID; `performedDateTime` = test date; `reasonReference` → primary cancer; `genomic-study-analysis` extension → the analysis; performer a synthetic lab (Organization) |
+| **GenomicStudyAnalysis** (Procedure, `genomic-study-analysis`) | `genome-build` `LA14029-5` GRCh37; `change-type` the test's `dnaChangeType` as SO codes, plus `gene_fusion` when a fusion is reported (see "Fusions"); `genomic-source-class` somatic; `specimen` → tumor **and** blood normal; `regions.studied` = the 228 HGNC genes (Q14); `regions.description` "Whole-exome sequencing; reported genes listed"; `method-type` sequencing |
 
 ## PD-L1 (design "Derived clinical values"; R3)
 
@@ -480,28 +480,27 @@ Lung only; none for colorectal.
 
 # Fusions → FHIR only (D20)
 
-**Status: draft 2, 2026-12-23** (RNA Variant; draft 1 used mCODE GenomicVariant). Source: `data_sv.txt` (cBioPortal). TCGA's SV records are fusion calls (likely from RNA-seq; Q12 findings). They go **only** into the FHIR genomics report, as **RNA Variants** (Genomics Reporting 4.0.0 CI build, not yet published); nothing goes to the genomics server.
+**Status: draft 1, 2026-11-10.** Source: `data_sv.txt` (cBioPortal). TCGA's SV records are fusion calls (likely from RNA-seq; Q12 findings). They go **only** into the FHIR genomics report, as mCODE GenomicVariants; nothing goes to the genomics server.
 
-| Source | Target (`rna-variant`) | Notes |
+**Reference:** mCODE "Fusion Events" (https://hl7.org/fhir/us/mcode/group-genomics.html#fusion-events). Two cautions found while checking it (2026-11-10):
+- The page gives the code as "SO:001565"; the Sequence Ontology ID for `gene_fusion` is **SO:0001565** (7 digits). It is a descendant of `structural_variant` (SO:0001537), so it's in the Genomics Reporting molecular-consequence value set.
+- mCODE's published example (`Observation-genomic-variant-fusion`) has the two genes but **no** molecular-consequence component. We include it, as the page's text says.
+
+| Source | Target (`mcode-genomic-variant`) | Notes |
 |---|---|---|
-| *(row)* | `code` `tbd-codes-cs#rna-variant-assessment`; `valueCodeableConcept` LOINC `LA9633-4` "Present"; categories laboratory and GE | |
-| *(fixed)* | `method` NCIt `C124261` "Whole Transcriptome Sequencing" | Inferred: the source doesn't state the method, but gives split-read and paired-end read counts |
-| `Site1_Hugo_Symbol`, `Site2_Hugo_Symbol` | two `gene-studied` components (LOINC `48018-6`), HGNC ID and symbol, each with the `ordinal-position` extension | 0 = 5′ partner (Site1), 1 = 3′ partner (Site2) |
-| *(fixed)* | `rna-coding-change-type` = `http://www.sequenceontology.org#SO:0001886` "transcript_fusion" | |
-| both symbols | `variation-code` (LOINC `81252-9`): the VICC string as text, e.g. "EML4::ALK"; and, in a second component, an NCIt "Fusion Gene" code where one fits | See "NCIt codes" |
-| `Site1/2_Position` | `fusion-exon-boundary` ×2 (NCIt `C185255`, integer, `ordinal-position`) and `rna-hgvs` | **Derived**, and only when the rule below is met |
-| `Site2_Effect_On_Frame` | `reading-frame-preserved` (NCIt `C189446`): in-frame → true, frameshift → false | Left out when the source is blank; never computed |
-| `SV_Status` = SOMATIC | `genomic-source-class` (LOINC `48002-0`) = `LA6684-0` "Somatic" | |
-| `Event_Info`, `Tumor_Split_Read_Count`, `Tumor_Paired_End_Read_Count` | — | Not reported |
-| *(derived)* | `specimen` → tumor Specimen; `effectiveDateTime` = genomic test date; `subject` | Same test as the other variants |
-
-**NCIt codes** (`genomic/fusions.py`; checked 2026-12-23): the exact pair first, then the 3′ driver gene with any partner: EML4::ALK `C99724`; other ::ALK `C212844`; ::ROS1 `C212861`; ::NTRK1/2/3 `C212856` (NTRK family). Others get none.
-
-**Exon boundaries and r.HGVS:** the source gives positions, not exon numbers. They are labelled GRCh37 but are GRCh38 (Q12 findings). Each is matched to the gene's MANE Select transcript on GRCh38 (exons from Ensembl): the 5′ partner's position must be exactly an exon's 3′ end, the 3′ partner's exactly an exon's 5′ start. Both sides must match, and the frame the exons imply mustn't contradict the source; otherwise the fusion stays at gene level, and the build notes say why. The r.HGVS names both transcripts and gives the junction only, e.g. `NM_019063.5:r.?_2242::NM_004304.5:r.3173_?` (EML4 exon 20, ALK exon 20). Exon numbers are MANE's and can differ from the literature's (ROS1: exon 35, often called 34). tx.fhir.org can't parse this HGVS form, so validation reports two known errors for each.
+| *(row)* | `code` LOINC `69548-6` "Genetic variant assessment"; `valueCodeableConcept` LOINC `LA9633-4` "Present"; category laboratory | As in the other GenomicVariants |
+| `Site1_Hugo_Symbol`, `Site2_Hugo_Symbol` | two `gene-studied` components (LOINC `48018-6`), each `http://www.genenames.org/geneId` with the HGNC ID and symbol (e.g. `HGNC:326` "AGPAT3") | HGNC IDs looked up by symbol (HGNC REST). Order: 5′ partner (Site1) first |
+| *(fixed)* | `molecular-consequence` component (`http://hl7.org/fhir/uv/genomics-reporting/CodeSystem/tbd-codes-cs#molecular-consequence`) = `http://sequenceontology.org#SO:0001565` "gene_fusion" | System URI as in Genomics Reporting **2.0.0**, which mCODE 4.0.0 uses (3.0.0 writes `http://www.sequenceontology.org`) |
+| `SV_Status` = SOMATIC | `genomic-source-class` component (LOINC `48002-0`) = `LA6684-0` "Somatic" | |
+| `Site2_Effect_On_Frame` | `note` (e.g. "In-frame fusion") | No standard component for frame |
+| `Event_Info` | `note` text (e.g. "CCDC6-RET fusion") | Readable label for the app |
+| `Tumor_Split_Read_Count`, `Tumor_Paired_End_Read_Count` | — | Evidence counts; not reported |
+| `Site1/2_Chromosome`, `_Position`, `NCBI_Build` | — | **Not used:** coordinates are labelled GRCh37 but fit GRCh38 (Q12 findings); genes alone identify the fusion |
+| *(derived)* | `specimen` → tumor Specimen; `effectiveDateTime` = genomic test date; `subject`; `method` LOINC `LA26398-0` "Sequencing" | Same test as the other variants |
 
 **Reciprocal pairs**: cBioPortal lists the two breakpoints of one rearrangement as two rows (CD74-ROS1 and ROS1-CD74); they become **one** fusion, oriented with the driver or reportable gene as the 3′ partner (CD74-ROS1, EML4-ALK, CCDC6-RET).
 
-**GenomicStudy**: for a patient with a reported fusion, the GenomicStudy has a second GenomicStudyAnalysis (`…-genomic-study-analysis-rna`): method type `rna-analysis`, change type `transcript_fusion` (SO:0001886), tumor specimen only. The exome analysis doesn't list fusions, and Mongo `dnaChangeType` is unchanged (no fusion records, D20).
+**GenomicStudy**: for a patient with a reported fusion, the GenomicStudyAnalysis adds change type `gene_fusion` (SO:0001565), since mCODE reports fusions as DNA variants. FHIR only: Mongo `dnaChangeType` is unchanged (no fusion records, D20). Interim: the fusion calls are probably from RNA-seq, and a separate project is defining an RNA variant profile.
 
 **Which fusions are reported**: a fusion goes in the report if **either partner is one of the 228 reportable genes** (D6). In-frame is not required. TCGA-J2-8194's only fusion, AGPAT3-APP, has neither gene, so this patient's report has no fusion.
 
